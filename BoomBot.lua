@@ -25,8 +25,8 @@ function sysCall_init()
     sim.setObjectParent(goalDummyHandle,-1,true)
 
     velocity=5
-    searchRange=11 -- i.e. +- in x and y searchRange = 12
-    searchDuration=10 -- for each simulation pass, when searching DESMOND OPTIMIZE, ORIGINAL searchDuration=1
+    searchRange=15 -- i.e. +- in x and y searchRange = 12
+    searchDuration=12 -- for each simulation pass, when searching DESMOND OPTIMIZE, ORIGINAL searchDuration=1
     -- searchAlgo=simOMPL.Algorithm.BiTRRT -- ORIGINAL
     searchAlgo=simOMPL.Algorithm.RRTstar
     -- searchAlgo=simOMPL.Algorithm.PRMstar -- OPTIMIZE
@@ -190,6 +190,8 @@ end
 function sysCall_thread()
     i=0
     pyCom_global = "PAUSE"
+    local prevL = 0  -- Initialize prevL here to avoid nil comparison
+    
     while true do
         i=i+1
         print("Wait for Python RUNNING command")
@@ -220,7 +222,7 @@ function sysCall_thread()
         local ngo
 
         -- Try to move the goal a bit if in a colliding state or not within reach:
-        while l>0.1 and (l>searchRange or checkCollidesAt(gp:data()) ) do
+        while l>0.1 and (l>searchRange or checkCollidesAt(gp:data())) do
             local dx=(sp-gp):normalized()
             l=(gp-sp):norm()
             gp=gp+dx*0.09
@@ -230,9 +232,12 @@ function sysCall_thread()
         end
         if ngo then
             ngo=sim.copyPasteObjects({goalDummyHandle},1)[1]
-            local s=sim.getObjectsInTree(ngo,sim.sceneobject_shape)
+            local s=sim.getObjectsInTree(ngo,sim.handle_all)
             for i=1,#s,1 do
-                sim.setShapeColor(s[i],nil,sim.colorcomponent_ambient_diffuse,{1,0,0})
+                -- Only change color if the object is a shape
+                if sim.getObjectType(s[i]) == sim.object_shape_type then
+                    sim.setShapeColor(s[i],nil,sim.colorcomponent_ambient_diffuse,{1,0,0})
+                end
             end
             sim.setObjectPosition(ngo,gp:data())
         end
@@ -245,12 +250,10 @@ function sysCall_thread()
             simOMPL.setCollisionPairs(t,collPairs)
             simOMPL.setStartState(t,{sp:data()[1],sp:data()[2]})
             simOMPL.setGoalState(t,{gp:data()[1],gp:data()[2]})
-            --simOMPL.setStateValidityCheckingResolution(t,0.001) -- ORIGINAL
-            simOMPL.setStateValidityCheckingResolution(t,0.0001) -- OPTIMIZE
+            simOMPL.setStateValidityCheckingResolution(t,0.0001)
             simOMPL.setup(t)
             
             local path
-            -- pyCom_global = "PAUSE", DESMOND, NO USE BECAUSE NOT SWITCH THREAD
             while path==nil do
                 if simOMPL.solve(t,searchDuration) then
                     sim.step()
@@ -273,7 +276,7 @@ function sysCall_thread()
                     break
                 end
             end
-            -- pyCom_global = "RUNNING", DESMOND, NO USE BECAUSE NOT SWITCH THREAD
+            
             if path then
                 local tmp=path
                 path={}
@@ -287,26 +290,33 @@ function sysCall_thread()
                 if showTrackPos then
                     trackPosCont=sim.addDrawingObject(sim.drawing_spherepts|sim.drawing_cyclic,0.02,0,-1,1,{1,0,1})
                 end
-                local prevL=0
-                if handleObstacleAvoidance() then
-                    sim.step()  -- Continue handling the obstacle before continuing path-following
-                    goto continuePathFollowing  -- Skip path-following and retry on the next loop
-                end
-                ::continuePathFollowing::
-                while true do  -- START OF WHILE MOVEMENT
+                
+                -- Smooth movement control variables
+                local prevError = 0
+                local integral = 0
+                local kP = 1.2  -- Proportional gain
+                local kI = 0.01 -- Integral gain
+                local kD = 0.5  -- Derivative gain
+                local maxTurnRate = 2.0  -- Maximum turning rate adjustment
+                prevL = 0  -- Reset prevL for new path
+                
+                while true do
                     local sp=Vector3(sim.getObjectPosition(refHandle))
                     local gp=Vector3(getTargetPosition())
-                    updateSpeed(sp, gp)  -- Update the speed factor based on distance to the goal
+                    updateSpeed(sp, gp)
                     
-                    if handleObstacleAvoidance() then  -- Check for obstacles before moving
-                        sim.step()  -- Continue handling the obstacle before resuming path-following
-                        goto continuePathFollowing  -- Retry path-following after obstacle avoidance
+                    if handleObstacleAvoidance() then
+                        sim.step()
+                        goto continuePathFollowing
                     end
+                    
+                    ::continuePathFollowing::
                     while pyCom_global ~= "RUNNING" do 
                         sim.setJointTargetVelocity(leftMotorHandle,0.0)
                         sim.setJointTargetVelocity(rightMotorHandle,0.0)
-                        sim.switchThread() -- PAUSE HERE
+                        sim.switchThread()
                     end
+                    
                     local pathLengths,totalDist=sim.getPathLengths(path,3)
                     local l=sim.getClosestPosOnPath(path,pathLengths,sim.getObjectPosition(frontRefHandle))
                     if l<=prevL then
@@ -317,47 +327,58 @@ function sysCall_thread()
                     if trackPosCont then
                         sim.addDrawingObjectItem(trackPosCont,p)
                     end
-                    -- Actuate the wheels to drive towards the point p (tracked point):
-                    -- Compute point p relative to the robot's frame:
+                    
+                    -- Compute point p relative to the robot's frame with PID control
                     local m=sim.getObjectMatrix(refHandle)
                     m=sim.getMatrixInverse(m)
                     p=sim.multiplyVector(m,p)
-                    -- Get an angle from it:
-                    local angle=math.atan2(p[2],p[1])
-                    -- Compute left and right rel. velocities:
-                    local leftV=1.0*speed_factor
-                    local rightV=1.0*speed_factor
-                    if angle>0.0 then
-                        leftV=1-4*angle/math.pi
-                        if leftV<-1 then
-                            leftV=-1
-                        end
-                    else
-                        rightV=1+4*angle/math.pi
-                        if rightV<-1 then
-                            rightV=-1
-                        end
+                    
+                    -- Calculate angle error
+                    local angleError=math.atan2(p[2],p[1])
+                    
+                    -- PID controller for smoother turning
+                    integral = integral + angleError * sim.getSimulationTimeStep()
+                    local derivative = (angleError - prevError) / sim.getSimulationTimeStep()
+                    prevError = angleError
+                    
+                    local turnAdjustment = kP * angleError + kI * integral + kD * derivative
+                    turnAdjustment = math.max(-maxTurnRate, math.min(maxTurnRate, turnAdjustment))
+                    
+                    -- Apply the adjustment to wheel speeds
+                    local baseSpeed = velocity * speed_factor
+                    local leftV = baseSpeed - turnAdjustment
+                    local rightV = baseSpeed + turnAdjustment
+                    
+                    -- Normalize speeds to maintain consistent forward motion
+                    local maxSpeed = math.max(math.abs(leftV), math.abs(rightV))
+                    if maxSpeed > baseSpeed then
+                        leftV = leftV * baseSpeed / maxSpeed
+                        rightV = rightV * baseSpeed / maxSpeed
                     end
-                    sim.setJointTargetVelocity(leftMotorHandle,leftV*velocity)
-                    sim.setJointTargetVelocity(rightMotorHandle,rightV*velocity)
+                    
+                    sim.setJointTargetVelocity(leftMotorHandle,leftV)
+                    sim.setJointTargetVelocity(rightMotorHandle,rightV)
                     sim.step()
+                    
                     local gp2=Vector3(getTargetPosition())
                     local l=(gp2-ogp):norm()
                     if l>0.1 then
-                        break -- ORIGINAL PATH ISN'T VALID, BREAK OUT
-                        print("breakout inner while loop")
+                        break
                     end
+                    
                     local pp=Vector3(sim.getObjectPosition(refHandle))
                     local l=(gp2-pp):norm()
-                    if l<0.1 then -- previously 0.05
+                    if l<0.1 then
                         pyCom_global = "NAV"
                         break
-                    end 
-                end -- END OF WHILE MOVEMENT
+                    end
+                end
+                
                 if trackPosCont then
                     sim.removeDrawingObject(trackPosCont)
                 end
-            end -- END OF IF PATH VALID
+            end
+            
             visualizePath()
             path_global=nil
             visualizeCollisionFreeNodes()
@@ -370,7 +391,6 @@ function sysCall_thread()
         sim.step()
     end
 end
-
 
 function pathQuery()
     return path_global
