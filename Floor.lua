@@ -5,11 +5,9 @@ function sysCall_init()
     targetObj = sim.getObject('/Quadcopter/target')
 
     -- Path-following parameters
-    pathSpeed = 0.5
-    currentPos = 1
+    pathSpeed = 1
     running = false
-    reverseMode = false -- Flag to indicate reverse mode
-    doubleCheckComplete = false -- Flag to stop after double checking
+    returnToStart = false -- Flag for returning to start position
 
     -- Shrinking parameters
     minSize = 0  -- Stop shrinking at this size
@@ -18,27 +16,24 @@ function sysCall_init()
 
     -- Generate initial waypoints in a natural inward spiral
     waypoints = generateSpiralWaypoints(currentSize)
+
+    -- Track the current position (DO NOT RESET THIS IN THE COMMAND HANDLER)
+    currentPos = 1
 end
 
 function sysCall_actuation()
-    if running and #waypoints > 0 and not doubleCheckComplete then
+    if running and #waypoints > 0 then
         -- Update position along waypoints
         local step = pathSpeed * sim.getSimulationTimeStep()
-        if reverseMode then
-            currentPos = currentPos - step
-        else
-            currentPos = currentPos + step
-        end
+        currentPos = currentPos + step
 
-        -- If we complete the forward round, switch to reverse mode
-        if currentPos > #waypoints and not reverseMode then
-            print("Search complete. Double checking...")
-            reverseMode = true
-            currentPos = #waypoints -- Start from the last waypoint
-        elseif currentPos < 1 and reverseMode then
-            print("Double checking complete. Stopping...")
-            running = false -- Stop movement after double checking
-            doubleCheckComplete = true
+        -- If we reach the end of the path, trigger process complete
+        if currentPos > #waypoints then
+            print("Search Complete")
+            sim.setStringSignal("searchMessage", "Search Complete")  -- Send message to Python terminal
+
+            running = false
+            returnToStart = true -- Start the return process
             return
         end
 
@@ -55,6 +50,29 @@ function sysCall_actuation()
         -- Update target position
         sim.setObjectPosition(targetObj, -1, pos)
     end
+
+    -- Handle return to start process
+    if returnToStart then
+        local step = 0.4 * sim.getSimulationTimeStep() -- Return speed
+        local pos = sim.getObjectPosition(targetObj, -1)
+        local targetPos = {4.5, 4.5, 1} -- Desired resting position (4.5, 4.5, 1)
+
+        -- Move towards the target position
+        for i = 1, 3 do
+            if math.abs(pos[i] - targetPos[i]) > 0.01 then
+                pos[i] = pos[i] + math.sign(targetPos[i] - pos[i]) * step
+            end
+        end
+
+        sim.setObjectPosition(targetObj, -1, pos)
+
+        -- Check if the position is reached (check for 4.5, 4.5, 1)
+        if math.abs(pos[1] - 4.5) < 0.01 and math.abs(pos[2] - 4.5) < 0.01 and math.abs(pos[3] - 1) < 0.01 then
+            print("[Drone] Returned to Initial Position (4.5, 4.5, 1).")
+            sim.setStringSignal("searchMessage", "[Drone] Returned to Initial Position (4.5, 4.5, 1).")  -- Send message to Python terminal
+            returnToStart = false
+        end
+    end
 end
 
 function generateSpiralWaypoints(size)
@@ -62,6 +80,7 @@ function generateSpiralWaypoints(size)
 
     if size <= 0 then
         table.insert(wp, {0, 0, 2})  -- Center point
+        print("Process Complete")
         return wp
     end
 
@@ -89,14 +108,25 @@ function handleCommand(inData)
     if command == "SET_WAYPOINTS" then
         currentSize = 4.5
         waypoints = generateSpiralWaypoints(currentSize)
+        currentPos = 1  -- Reset position when setting new waypoints
         return "Waypoints set"
     elseif command == "START_WAYPOINTS" then
-        running = true
-        return "Waypoints started"
+        running = true  -- Only start or resume, don't reset `currentPos`
+        return "Searching"
     elseif command == "STOP_WAYPOINTS" then
-        running = false
-        return "Waypoints stopped"
+        running = false  -- Pause the process, but don't reset `currentPos`
+        return "Search Interrupted"
     else
         return "Unknown command"
+    end
+end
+
+function math.sign(x)
+    if x < 0 then
+        return -1
+    elseif x > 0 then
+        return 1
+    else
+        return 0
     end
 end
