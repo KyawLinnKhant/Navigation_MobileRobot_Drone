@@ -33,14 +33,14 @@ class MainApp(QtWidgets.QMainWindow, Ui_MainWindow):
         self.timer.start(100)  # Send commands every 100 ms (adjust as needed)
 
         self.comboBox.currentIndexChanged.connect(self.set_points)  # multi
-        self.comboBox_2.currentIndexChanged.connect(self.go_points)  # multi
+        self.comboBox_2.currentIndexChanged.connect(lambda: self.go_points(self.comboBox_2.currentIndex() + 1))  # multi
         self.list_points_but.clicked.connect(self.list_all_coord)  # multi
-        self.coordinates = {  # multi
-            0: (0, 0),  # Coordinates for Point 1
-            1: (0, 0),  # Coordinates for Point 2
-            2: (0, 0),  # Coordinates for Point 3
-            3: (0, 0),  # Coordinates for Point 4
-            4: (0, 0),  # Coordinates for Point 5
+        self.coordinates = {
+            1: (0, 0),
+            2: (0, 0),
+            3: (0, 0),
+            4: (0, 0),
+            5: (0, 0)
         }
         self.actionCall_CS_sript.setCheckable(True)
         # self.actionStart_Simulation.setCheckable(True)
@@ -90,6 +90,7 @@ class MainApp(QtWidgets.QMainWindow, Ui_MainWindow):
         self.victimLocationTimer = QTimer()
         self.victimLocationTimer.timeout.connect(self.listen_for_victim_location)
 
+
         # Set fixed sizes for each QGraphicsView
         self.graphicsView.setFixedSize(291, 201)  # RGB Camera
         self.depthView.setFixedSize(291, 201)  # Depth Camera
@@ -101,7 +102,7 @@ class MainApp(QtWidgets.QMainWindow, Ui_MainWindow):
 
         self.speedSlider.setMinimum(0)
         self.speedSlider.setMaximum(200)
-        self.speedSlider.setValue(120)  # Default value representing speed factor 1.2
+        self.speedSlider.setValue(100)  # Default value representing speed factor
         self.speedSlider.sliderPressed.connect(self.start_dragging)
         self.speedSlider.sliderReleased.connect(self.stop_dragging)
         self.speedSlider.valueChanged.connect(self.adjust_speed)
@@ -120,29 +121,39 @@ class MainApp(QtWidgets.QMainWindow, Ui_MainWindow):
         ic(result)
 
     def set_points(self, index):  # multi
-        # x, y = self.coordinates.get(index, (0, 0))
-        endRefX_txt = self.x_val.text()
-        endRefX = float(endRefX_txt)
-        endRefX = format(endRefX, ".2f")
-        endRefY_txt = self.y_val.text()
-        endRefY = float(endRefY_txt)
-        endRefY = format(endRefY, ".2f")
-        self.coordinates[index] = (endRefX, endRefY)
-        self.x_val_2.setText(f"{endRefX}")
-        self.y_val_2.setText(f"{endRefY}")
+        if index >= 1 and index <= 5:  # Ensure index is between 1 and 5
+            endRefX_txt = self.x_val.text()
+            endRefX = float(endRefX_txt)
+            endRefX = format(endRefX, ".2f")
+            endRefY_txt = self.y_val.text()
+            endRefY = float(endRefY_txt)
+            endRefY = format(endRefY, ".2f")
+            self.coordinates[index] = (endRefX, endRefY)
+            self.x_val_2.setText(f"{endRefX}")
+            self.y_val_2.setText(f"{endRefY}")
+            self.my_terminal.append(f"Point {index} set to X = {endRefX}, Y = {endRefY}")
 
     def go_points(self, index):  # multi
-        x, y = self.coordinates.get(index, (0, 0))
-        if (index >= 0):
-            self.x_val.setText(f"{x}")
-            self.y_val.setText(f"{y}")
-            self.on_move_goal()
-            self.on_move_robot()
+        # Ensure index is between 1 and 5
+        if index >= 1 and index <= 5:
+            # Retrieve the coordinates from the dictionary
+            x, y = self.coordinates.get(index, (0, 0))
+
+            # Check if the coordinates are set
+            if (x, y) != (0, 0):
+                self.x_val.setText(f"{x}")
+                self.y_val.setText(f"{y}")
+                self.on_move_goal()  # Move the goal to these coordinates
+                self.on_move_robot()
+                self.my_terminal.append(f"Going to Point {index}: X = {x}, Y = {y}")
+            else:
+                self.my_terminal.append(f"Point {index} is not yet set.")
 
     def list_all_coord(self):  # multi
-        # Display all the coordinates in the QTextEdit
-        for point, (x, y) in self.coordinates.items():
-            self.my_terminal.append(f"Point {point + 1}: X = {x}, Y = {y}")
+        self.my_terminal.append("Listing All Coordinates:")
+        for point in range(1, 6):  # Fix the range to be 1 to 5
+            x, y = self.coordinates.get(point, (0, 0))
+            self.my_terminal.append(f"Point {point}: X = {x}, Y = {y}")
 
     def clearTerminal(self):
         self.my_terminal.clear()
@@ -282,6 +293,9 @@ class MainApp(QtWidgets.QMainWindow, Ui_MainWindow):
 
         # Start the victim location timer (every 500 ms)
         self.victimLocationTimer.start(500)
+        self.searchMessageTimer = QTimer()
+        self.searchMessageTimer.timeout.connect(self.listen_for_search_message)
+        self.searchMessageTimer.start(500)  # Check for messages every 500 ms
 
     def on_stop_simulation(self):
         if self.robArrtimer.isActive():
@@ -343,6 +357,17 @@ class MainApp(QtWidgets.QMainWindow, Ui_MainWindow):
         status = "Goal Shifted"
         ic(status)
         self.status.setText(status)
+
+    def listen_for_search_message(self):
+        message = self.sim.getStringSignal("searchMessage")
+        if message:
+            if "Search Complete" in message:
+                self.status.setText("Search Complete")  # Display in Status Label
+            else:
+                self.my_terminal.append(message)  # Only append to terminal
+
+            # Clear the message signal after reading
+            self.sim.clearStringSignal("searchMessage")
 
     def on_all_camera_on(self):
         # Check all camera actions to simulate them being turned on
@@ -601,7 +626,7 @@ class MainApp(QtWidgets.QMainWindow, Ui_MainWindow):
 
         if message:
             # Adding timestamp to the message
-            timestamp = QtCore.QDateTime.currentDateTime().toString("yyyy-MM-dd HH:mm:ss")
+            timestamp = QtCore.QDateTime.currentDateTime().toString("dd-MM-yyyy HH:mm:ss")
             formatted_message = f"[{timestamp}] {message}"
 
             self.victimLocation.append(formatted_message)  # Display the message in the QTextEdit
@@ -618,13 +643,24 @@ class MainApp(QtWidgets.QMainWindow, Ui_MainWindow):
                     y = round(float(y_str), 2)
 
                     # Find the next available slot (1 to 5)
-                    for i in range(5):
+                    for i in range(1, 6):  # Fix the range to be 1 to 5, not 0 to 4
                         if self.coordinates[i] == (0, 0):  # Empty spot
                             self.coordinates[i] = (x, y)
-                            self.my_terminal.append(f"Point {i + 1}: X = {x}, Y = {y} (Auto-registered)")
+                            self.my_terminal.append(f"Point {i}: X = {x}, Y = {y} (Auto-registered)")
                             break
                 except ValueError:
                     print("Error parsing victim location message.")
+
+    def register_point(self, x, y):
+        """
+        Register a point in the available slot from 1 to 5.
+        """
+        for i in range(1, 6):  # Iterate over keys 1 to 5
+            if self.coordinates[i] == (0, 0):  # Find the first empty slot
+                self.coordinates[i] = (x, y)
+                self.my_terminal.append(f"Point {i}: X = {x}, Y = {y} (Auto-registered)")
+                return  # Successfully registered the point
+        self.my_terminal.append("No empty slot available for new point. Maximum of 5 points reached.")
 
     def drone_command1(self, command, data=None):
         input_data = {"command": command, "data": data}
@@ -646,7 +682,7 @@ class MainApp(QtWidgets.QMainWindow, Ui_MainWindow):
             self.isManualControl = True  # Now in manual mode
 
             # Add this line to notify in the terminal
-            self.my_terminal.append("Switched to MANUAL control mode. Use WASD to control the robot.")
+            self.my_terminal.append("Switched to MANUAL control mode.\nUse WASD to control the robot.")
 
         else:
             # Switching to AUTO Mode
