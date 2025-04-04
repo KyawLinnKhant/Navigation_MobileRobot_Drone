@@ -26,7 +26,7 @@ function sysCall_init()
 
     velocity=5
     searchRange=15 -- i.e. +- in x and y searchRange = 12
-    searchDuration=12 -- for each simulation pass, when searching DESMOND OPTIMIZE, ORIGINAL searchDuration=1
+    searchDuration=15 -- for each simulation pass, when searching DESMOND OPTIMIZE, ORIGINAL searchDuration=1
     -- searchAlgo=simOMPL.Algorithm.BiTRRT -- ORIGINAL
     searchAlgo=simOMPL.Algorithm.RRTstar
     -- searchAlgo=simOMPL.Algorithm.PRMstar -- OPTIMIZE
@@ -74,22 +74,6 @@ function updateSpeed(sp, gp)
         if speed_factor < minSpeed then
             speed_factor = minSpeed
         end
-    end
-end
-
-function getLaserData(inData)
-    local data = sim.getStringSignal('bubbleRobLaserData')
-    if data then
-        local points = sim.unpackFloatTable(data)
-        local result = {}
-
-        for i = 1, #points, 2 do
-            table.insert(result, {points[i], points[i + 1]})
-        end
-        
-        return result
-    else
-        return {}  -- Return an empty list if no data is found
     end
 end
 
@@ -570,37 +554,35 @@ function manualControlCommand(command, speed_factor)
     local baseSpeed = 2.0 * speed_factor  -- Adjust speed based on the speed slider
 
     if command == "FORWARD" then
-        leftSpeed = baseSpeed
-        rightSpeed = baseSpeed
+        leftSpeed = baseSpeed * 3
+        rightSpeed = baseSpeed * 3
     elseif command == "BACKWARD" then
-        leftSpeed = -baseSpeed
-        rightSpeed = -baseSpeed
+        leftSpeed = -baseSpeed * 3
+        rightSpeed = -baseSpeed * 3
     elseif command == "LEFT" then
-        leftSpeed = -baseSpeed
-        rightSpeed = baseSpeed
+        leftSpeed = -baseSpeed 
+        rightSpeed = baseSpeed 
     elseif command == "RIGHT" then
-        leftSpeed = baseSpeed
+        leftSpeed = baseSpeed 
         rightSpeed = -baseSpeed
     elseif command == "FORWARD_LEFT" then
-        leftSpeed = baseSpeed * 0.7
-        rightSpeed = baseSpeed
+        leftSpeed = baseSpeed * 1.5
+        rightSpeed = baseSpeed 
     elseif command == "FORWARD_RIGHT" then
         leftSpeed = baseSpeed
-        rightSpeed = baseSpeed * 0.7
+        rightSpeed = baseSpeed * 1.5
     elseif command == "BACKWARD_LEFT" then
-        leftSpeed = -baseSpeed * 0.7
+        leftSpeed = -baseSpeed * 1.5
         rightSpeed = -baseSpeed
     elseif command == "BACKWARD_RIGHT" then
         leftSpeed = -baseSpeed
-        rightSpeed = -baseSpeed * 0.7
+        rightSpeed = -baseSpeed * 1.5
     elseif command == "STOP" then
         leftSpeed = 0
         rightSpeed = 0
     end
-
     -- Send speeds to the robot's motors
     sim.setJointTargetVelocity(leftMotorHandle, leftSpeed)
     sim.setJointTargetVelocity(rightMotorHandle, rightSpeed)
-
     return 'Manual Control: '..command
 end
